@@ -1,8 +1,13 @@
+import logging
 from flask import Blueprint, request, jsonify
+from mysql.connector import IntegrityError
 from db_connections import get_db_cursor
 from middleware import roles_required
+from utils import server_error
 
+logger = logging.getLogger(__name__)
 address_bp = Blueprint("address", __name__)
+
 
 # ------------------ Get All Addresses ------------------
 @address_bp.route("/addresses", methods=["GET"])
@@ -29,7 +34,7 @@ def get_addresses():
             addresses = cursor.fetchall()
             return jsonify(addresses), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Failed to retrieve addresses", e)
 
 
 # ------------------ Get Single Address ------------------
@@ -43,7 +48,7 @@ def get_address(address_id):
                 return jsonify(address), 200
             return jsonify({"error": "Address not found"}), 404
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Failed to retrieve address", e)
 
 
 # ------------------ Create Address ------------------
@@ -69,7 +74,7 @@ def create_address():
             cursor.execute(sql, (division, district, city or None, village or None, other_address_details or None))
             return jsonify({"message": "Address created successfully", "id": cursor.lastrowid}), 201
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        return server_error(logger, "Failed to create address", e, status_code=400)
 
 
 # ------------------ Update Address ------------------
@@ -83,19 +88,24 @@ def update_address(address_id):
     village = data.get("village")
     other_address_details = data.get("other_address_details")
 
+    if not division or not district:
+        return jsonify({"error": "Division and District are required"}), 400
+
     try:
         with get_db_cursor(commit=True) as (conn, cursor):
+            cursor.execute("SELECT id FROM addresses WHERE id = %s", (address_id,))
+            if not cursor.fetchone():
+                return jsonify({"error": "Address not found"}), 404
+
             sql = """
                 UPDATE addresses
                 SET division = %s, district = %s, city = %s, village = %s, other_address_details = %s
                 WHERE id = %s
             """
             cursor.execute(sql, (division, district, city, village, other_address_details, address_id))
-            if cursor.rowcount == 0:
-                return jsonify({"error": "Address not found"}), 404
             return jsonify({"message": "Address updated successfully"}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        return server_error(logger, "Failed to update address", e, status_code=400)
 
 
 # ------------------ Delete Address ------------------
@@ -108,5 +118,7 @@ def delete_address(address_id):
             if cursor.rowcount == 0:
                 return jsonify({"error": "Address not found"}), 404
             return jsonify({"message": "Address deleted successfully"}), 200
+    except IntegrityError:
+        return jsonify({"error": "Cannot delete address because it is referenced by existing users or elections."}), 409
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        return server_error(logger, "Failed to delete address", e, status_code=400)

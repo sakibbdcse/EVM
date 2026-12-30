@@ -1,17 +1,22 @@
-from flask import Blueprint, request, jsonify
-from werkzeug.security import generate_password_hash, check_password_hash
-import jwt
 from datetime import datetime, timedelta, timezone
+import logging
 import re
-from db_connections import get_db_cursor
+from flask import Blueprint, request, jsonify
+import jwt
+from mysql.connector import IntegrityError
+from werkzeug.security import generate_password_hash, check_password_hash
 import config
+from db_connections import get_db_cursor
+from utils import server_error
 
+logger = logging.getLogger(__name__)
 auth_bp = Blueprint("auth", __name__)
 
-EMAIL_REGEX = r'^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$'
+EMAIL_REGEX = r"^[a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+$"
+
 
 # ------------------ Register ------------------
-@auth_bp.route('/register', methods=['POST'])
+@auth_bp.route("/register", methods=["POST"])
 def register():
     data = request.get_json() or {}
 
@@ -41,13 +46,13 @@ def register():
     # Format gender cleanly
     formatted_gender = "Other"
     if gender:
-        g_lower = gender.lower()
+        g_lower = str(gender).strip().lower()
         if g_lower == "male":
             formatted_gender = "Male"
         elif g_lower == "female":
             formatted_gender = "Female"
 
-    hashed_password = generate_password_hash(password, method='pbkdf2:sha256')
+    hashed_password = generate_password_hash(password, method="pbkdf2:sha256")
 
     try:
         with get_db_cursor(commit=True) as (conn, cursor):
@@ -79,11 +84,13 @@ def register():
 
             return jsonify({
                 "message": "User registered successfully! You may now log in.",
-                "user_id": new_id
+                "user_id": new_id,
             }), 201
 
+    except IntegrityError:
+        return jsonify({"error": "A user with the provided details or invalid constituency already exists."}), 409
     except Exception as e:
-        return jsonify({"error": str(e)}), 400
+        return server_error(logger, "Failed to register user", e, status_code=400)
 
 
 # ------------------ Login ------------------
@@ -114,12 +121,15 @@ def login():
             if not user or not check_password_hash(user["password"], password):
                 return jsonify({"error": "Invalid username/email or password."}), 401
 
+            if not config.SECRET_KEY:
+                raise RuntimeError("SECRET_KEY is not configured.")
+
             # 24-hour token validity
             payload = {
                 "user_id": user["id"],
                 "role": user["role"],
                 "username": user["username"],
-                "exp": datetime.now(timezone.utc) + timedelta(hours=24)
+                "exp": datetime.now(timezone.utc) + timedelta(hours=24),
             }
             token = jwt.encode(payload, config.SECRET_KEY, algorithm="HS256")
 
@@ -131,7 +141,7 @@ def login():
                     "district": user["district"],
                     "city": user["city"],
                     "village": user["village"],
-                    "other_address_details": user["other_address_details"]
+                    "other_address_details": user["other_address_details"],
                 }
 
             user_data = {
@@ -149,14 +159,14 @@ def login():
                 "address_id": user["address_id"],
                 "address": address_info,
                 "photo": user["photo"],
-                "photo_url": f"/user/uploads/profile/{user['photo']}" if user["photo"] else None
+                "photo_url": f"/user/uploads/profile/{user['photo']}" if user["photo"] else None,
             }
 
             return jsonify({
                 "message": "Login successful!",
                 "user": user_data,
-                "token": token
+                "token": token,
             }), 200
 
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Authentication service error", e)

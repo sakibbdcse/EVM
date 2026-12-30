@@ -41,7 +41,7 @@ graph TD
 ```
 
 - **Frontend**: React 19, TypeScript 5.8, Vite 7.1, Redux Toolkit 2.8, React Router v7, Bootstrap 5.3, React Icons.
-- **Backend**: Python 3.15 / 3.11+, Flask 3.1, Flask-CORS, mysql-connector-python, PyJWT, Werkzeug.
+- **Backend**: Python 3.13 (3.11+ compatible), Flask 3.1, Flask-CORS, mysql-connector-python, PyJWT, Werkzeug.
 - **Database**: MySQL 8.0 / MariaDB with UTF-8 Multilingual Collation (`utf8mb4_unicode_ci`).
 - **Authentication**: Stateless JSON Web Tokens (JWT HS-256) with 24-hour expiration and PBKDF2:SHA256 password hashing.
 
@@ -242,7 +242,7 @@ All seeded test accounts share the password: `Password123!`
 
 ### Prerequisites
 - Node.js (v18+ recommended) & npm
-- Python (3.11+ or 3.15+)
+- Python (3.13 recommended)
 - MySQL Server 8.0 (e.g. via XAMPP or native service) running on port `3306`
 
 ### Database Setup
@@ -325,12 +325,57 @@ npm run lint
 
 ## 10. Production Deployment Guide
 
-### 1. Backend Production Service (Gunicorn + Nginx)
-Run the Flask backend using an enterprise WSGI server such as Gunicorn:
+### 1. PythonAnywhere Deployment (Python 3.13 — Recommended)
+
+1. **Create a Python 3.13 Virtual Environment** in a PythonAnywhere Bash console:
+   ```bash
+   cd ~/EVM
+   mkvirtualenv --python=/usr/bin/python3.13 evm-env
+   pip install --upgrade pip
+   pip install -r server/requirements.txt
+   ```
+2. **Configure Production Environment Variables** (`server/.env`):
+   ```bash
+   cp server/.env.example server/.env
+   # Set DEBUG=False, a strong random SECRET_KEY, ALLOWED_HOSTS, and PythonAnywhere MySQL credentials
+   ```
+3. **Database Setup & Safe Migration**:
+   - Create `<yourusername>$voting_db` in the PythonAnywhere **Databases** tab.
+   - For a **fresh** database, import `db/voting_db_pythonanywhere.sql`:
+     ```bash
+     mysql -h yourusername.mysql.pythonanywhere-services.com -u yourusername -p 'yourusername$voting_db' < db/voting_db_pythonanywhere.sql
+     ```
+   - For an **existing** database (without modifying or deleting data), verify and upgrade schema safely:
+     ```bash
+     cd ~/EVM/server
+     python migrate_db.py
+     ```
+4. **Build Frontend & Collect Static Files**:
+   ```bash
+   cd ~/EVM/client
+   npm install
+   npm run build
+   cd ~/EVM/server
+   python collectstatic.py
+   ```
+5. **Configure PythonAnywhere Web Tab**:
+   - **Source code**: `/home/yourusername/EVM/server`
+   - **Virtualenv**: `/home/yourusername/.virtualenvs/evm-env`
+   - **WSGI configuration file**: Copy from `deploy/pythonanywhere_wsgi.py` (update `YOUR_USERNAME` in `project_home = '/home/YOUR_USERNAME/EVM/server'` and import `from wsgi import application`).
+   - **Static files** mappings:
+     - `/static/` -> `/home/yourusername/EVM/server/staticfiles`
+     - `/assets/` -> `/home/yourusername/EVM/server/staticfiles/assets`
+     - `/images/` -> `/home/yourusername/EVM/server/staticfiles/images`
+     - `/uploads/` -> `/home/yourusername/EVM/server/uploads`
+     - `/user/uploads/` -> `/home/yourusername/EVM/server/uploads`
+   - Click **Reload** on the Web tab.
+
+### 2. Alternative Self-Hosted Deployment (Gunicorn + Nginx)
+Run the Flask backend using Gunicorn (`wsgi:application`):
 ```bash
 cd server
 pip install gunicorn
-gunicorn --workers 4 --bind 127.0.0.1:5000 app:app
+gunicorn --workers 4 --bind 127.0.0.1:5000 wsgi:application
 ```
 
 Example Nginx reverse proxy configuration block:
@@ -341,11 +386,12 @@ server {
 
     # Serve built React frontend
     location / {
-        root /var/www/evm/client/dist;
+        root /var/www/evm/server/staticfiles;
         try_files $uri $uri/ /index.html;
     }
 
     # Reverse proxy API requests
+    location /api/ { proxy_pass http://127.0.0.1:5000/api/; }
     location /auth/ { proxy_pass http://127.0.0.1:5000/auth/; }
     location /user/ { proxy_pass http://127.0.0.1:5000/user/; }
     location /elections { proxy_pass http://127.0.0.1:5000/elections; }
@@ -356,13 +402,15 @@ server {
 }
 ```
 
-### 2. Frontend Production Build
+### 3. Frontend Production Build
 Build the optimized, minified production assets:
 ```bash
 cd client
 npm run build
+cd ../server
+python collectstatic.py
 ```
-The compiled output is located in `client/dist/` ready to be served by Nginx, Cloudflare, or Vercel.
+The compiled output is located in `client/dist/` and collected into `server/staticfiles/`.
 
 ---
 

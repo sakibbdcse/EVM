@@ -5,6 +5,8 @@ from db_connections import get_db_cursor
 class EndToEndEVMWorkflowTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        app.config["TESTING"] = True
+        app.config["TRUSTED_HOSTS"] = None
         cls.client = app.test_client()
 
         # Clean up any previous test user

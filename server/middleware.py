@@ -5,8 +5,10 @@ import config
 
 ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "gif", "webp"}
 
+
 def allowed_file(filename):
     return "." in filename and filename.rsplit(".", 1)[1].lower() in ALLOWED_EXTENSIONS
+
 
 def token_required(f):
     @wraps(f)
@@ -18,17 +20,21 @@ def token_required(f):
         if not token:
             return jsonify({"error": "Authentication token is missing"}), 401
 
+        if not config.SECRET_KEY:
+            return jsonify({"error": "Server authentication key is not configured."}), 500
+
         try:
             payload = jwt.decode(token, config.SECRET_KEY, algorithms=["HS256"])
             g.user_id = payload.get("user_id")
             g.user_role = payload.get("role")
         except jwt.ExpiredSignatureError:
             return jsonify({"error": "Authentication token has expired. Please log in again."}), 401
-        except Exception:
+        except jwt.InvalidTokenError:
             return jsonify({"error": "Invalid authentication token"}), 401
 
         return f(*args, **kwargs)
     return decorated
+
 
 def roles_required(*allowed_roles):
     """
