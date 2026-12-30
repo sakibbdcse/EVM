@@ -6,6 +6,8 @@ from db_connections import get_db_cursor
 class BackendIntegrationTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        app.config["TESTING"] = True
+        app.config["TRUSTED_HOSTS"] = None
         cls.client = app.test_client()
 
     def login(self, login_id, password="Password123!"):

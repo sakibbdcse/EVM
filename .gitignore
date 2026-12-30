@@ -6,11 +6,13 @@ node_modules/
 .pnp
 .pnp.js
 
-# Production Build Artifacts
+# Production Build & Collected Static Artifacts
 dist/
 **/dist/
 build/
 **/build/
+staticfiles/
+**/staticfiles/
 *.tsbuildinfo
 
 # ==========================================
@@ -48,7 +50,7 @@ instance/
 .pytest_cache/
 
 # ==========================================
-# Logs, Temp Files & Databases
+# Logs, Temp Files & Archives
 # ==========================================
 *.log
 npm-debug.log*
@@ -57,6 +59,7 @@ yarn-error.log*
 pnpm-debug.log*
 *.tmp
 *_temp.*
+*.zip
 
 # ==========================================
 # IDEs & OS Metadata

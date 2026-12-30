@@ -1,10 +1,14 @@
-from flask import Blueprint, request, jsonify, g
 from datetime import datetime
+import logging
+from flask import Blueprint, request, jsonify, g
+from mysql.connector import IntegrityError
 from db_connections import get_db_cursor
 from middleware import token_required
-import config
+from utils import server_error
 
+logger = logging.getLogger(__name__)
 votes_bp = Blueprint("votes", __name__)
+
 
 # ------------------ Cast a Vote ------------------
 @votes_bp.route("/elections/<int:election_id>/vote", methods=["POST"])
@@ -51,8 +55,7 @@ def cast_vote(election_id):
                 "SELECT id FROM votes WHERE voter_id = %s AND election_id = %s",
                 (voter_id, election_id),
             )
-            existing_vote = cursor.fetchone()
-            if existing_vote:
+            if cursor.fetchone():
                 return jsonify({"error": "You have already cast your vote in this election."}), 409
 
             # 3. Validate Candidate belongs to this election
@@ -90,11 +93,13 @@ def cast_vote(election_id):
                 "vote_id": vote_id,
                 "election_id": election_id,
                 "candidate_id": candidate_id,
-                "timestamp": now.isoformat()
+                "timestamp": now.isoformat(),
             }), 201
 
+    except IntegrityError:
+        return jsonify({"error": "You have already cast your vote in this election."}), 409
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Failed to record ballot", e)
 
 
 # ------------------ Check User Vote Status for Election ------------------
@@ -126,12 +131,11 @@ def get_vote_status(election_id):
                         "party": vote["party"],
                         "symbol_url": f"/uploads/symbols/{vote['symbol']}" if vote["symbol"] else None,
                         "timestamp": vote["timestamp"].isoformat() if vote["timestamp"] else None,
-                    }
+                    },
                 }), 200
-            else:
-                return jsonify({"has_voted": False, "vote": None}), 200
+            return jsonify({"has_voted": False, "vote": None}), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Failed to retrieve vote status", e)
 
 
 # ------------------ Election Results ------------------
@@ -139,7 +143,6 @@ def get_vote_status(election_id):
 def get_election_results(election_id):
     try:
         with get_db_cursor(dictionary=True) as (conn, cursor):
-            # Fetch election info
             cursor.execute(
                 """
                 SELECT e.*, a.division, a.district, a.city
@@ -153,7 +156,6 @@ def get_election_results(election_id):
             if not election:
                 return jsonify({"error": "Election not found"}), 404
 
-            # Total votes cast
             cursor.execute(
                 "SELECT COUNT(*) AS total_votes FROM votes WHERE election_id = %s",
                 (election_id,),
@@ -161,7 +163,7 @@ def get_election_results(election_id):
             total_votes_res = cursor.fetchone()
             total_votes = total_votes_res["total_votes"] if total_votes_res else 0
 
-            # Votes per candidate
+            # Full GROUP BY list ensures compatibility with MySQL 8.0 ONLY_FULL_GROUP_BY
             cursor.execute(
                 """
                 SELECT c.id, c.election_id, c.party, c.slogan, c.symbol,
@@ -171,7 +173,8 @@ def get_election_results(election_id):
                 JOIN users u ON c.user_id = u.id
                 LEFT JOIN votes v ON c.id = v.candidate_id AND v.election_id = %s
                 WHERE c.election_id = %s
-                GROUP BY c.id
+                GROUP BY c.id, c.election_id, c.party, c.slogan, c.symbol,
+                         u.id, u.username, u.first_name, u.last_name, u.photo
                 ORDER BY vote_count DESC, c.id ASC
                 """,
                 (election_id, election_id),
@@ -194,7 +197,7 @@ def get_election_results(election_id):
                     "symbol_url": f"/uploads/symbols/{c['symbol']}" if c["symbol"] else None,
                     "photo_url": f"/user/uploads/profile/{c['photo']}" if c["photo"] else None,
                     "votes": v_count,
-                    "percentage": pct
+                    "percentage": pct,
                 })
 
             now = datetime.now()
@@ -209,12 +212,11 @@ def get_election_results(election_id):
             winner = None
             if len(candidates_data) > 0 and total_votes > 0:
                 top_candidate = candidates_data[0]
-                # check if there's a tie
                 if len(candidates_data) > 1 and candidates_data[0]["votes"] == candidates_data[1]["votes"]:
                     winner = {
                         "status": "tie",
                         "top_votes": top_candidate["votes"],
-                        "candidates": [c["name"] for c in candidates_data if c["votes"] == top_candidate["votes"]]
+                        "candidates": [c["name"] for c in candidates_data if c["votes"] == top_candidate["votes"]],
                     }
                 else:
                     winner = {
@@ -223,7 +225,7 @@ def get_election_results(election_id):
                         "name": top_candidate["name"],
                         "party": top_candidate["party"],
                         "votes": top_candidate["votes"],
-                        "percentage": top_candidate["percentage"]
+                        "percentage": top_candidate["percentage"],
                     }
 
             return jsonify({
@@ -235,15 +237,15 @@ def get_election_results(election_id):
                     "end_date": election["end_date"].isoformat() if election["end_date"] else None,
                     "is_active": bool(election["is_active"]),
                     "status": status,
-                    "location": f"{election.get('division', '')}, {election.get('district', '')}"
+                    "location": f"{election.get('division', '')}, {election.get('district', '')}",
                 },
                 "total_votes": total_votes,
                 "winner": winner,
-                "candidates": candidates_data
+                "candidates": candidates_data,
             }), 200
 
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Failed to retrieve election results", e)
 
 
 # ------------------ System Statistics Overview ------------------
@@ -278,4 +280,4 @@ def get_system_overview():
                 "total_votes": total_votes,
             }), 200
     except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        return server_error(logger, "Failed to retrieve system statistics", e)
